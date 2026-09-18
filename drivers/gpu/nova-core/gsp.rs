@@ -12,6 +12,7 @@ use kernel::{
         CoherentView,
         DmaAddress, //
     },
+    firmware,
     io::io_write,
     num::casts::FromSafeCast,
     pci,
@@ -44,8 +45,12 @@ use crate::{
         sec2::Sec2 as Sec2Falcon,
         Falcon, //
     },
+    firmware::tlv::Tlv,
     fsp::Fsp,
-    gpu::Chipset,
+    gpu::{
+        Chipset,
+        Spec, //
+    },
     gsp::{
         cmdq::Cmdq,
         fw::GspArgumentsPadded, //
@@ -150,19 +155,18 @@ pub(crate) struct Gsp<'gsp> {
 }
 
 impl<'gsp> Gsp<'gsp> {
-    // Creates an in-place initializer for a `Gsp` manager for `pdev`.
-    pub(crate) fn new(
+    /// Allocates the GSP queues and log buffers and prepares the LibOS arguments.
+    pub(crate) fn new<'tlv>(
         pdev: &'gsp pci::Device<device::Bound>,
+        spec: Spec,
         bar: Bar0<'gsp>,
-    ) -> impl PinInit<Self, Error> + 'gsp {
+        gsp_tlv: &'tlv firmware::Firmware,
+    ) -> impl PinInit<Self, Error> + use<'gsp, 'tlv> {
         pin_init::pin_init_scope(move || {
             let dev = pdev.as_ref();
+            let tlv = Tlv::new(gsp_tlv.data())?;
+            let log_buffers = LogBuffers::new(dev, spec, &tlv)?;
 
-            let log_buffers = LogBuffers::new(dev)?;
-
-            // Initialise the logging structures. The OpenRM equivalents are in:
-            // _kgspInitLibosLoggingStructures (allocates memory for buffers)
-            // kgspSetupLibosInitArgs_IMPL (creates pLibosInitArgs[] array)
             Ok(try_pin_init!(Self {
                 cmdq <- Cmdq::new(dev, bar),
                 rm_state_monitor: Coherent::zeroed(dev, GFP_KERNEL)?,

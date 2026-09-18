@@ -255,11 +255,13 @@ impl fmt::Display for Revision {
     }
 }
 
-/// Structure holding a basic description of the GPU: `Chipset` and `Revision`.
+/// GPU identification and revision from `NV_PMC_BOOT_42`.
 #[derive(Clone, Copy)]
 pub struct Spec {
     /// The GPU chipset.
     pub chipset: Chipset,
+    /// Implementation number that identifies the chipset within its architecture.
+    pub(crate) implementation: Bounded<u8, 4>,
     revision: Revision,
 }
 
@@ -302,6 +304,7 @@ impl TryFrom<regs::NV_PMC_BOOT_42> for Spec {
     fn try_from(boot42: regs::NV_PMC_BOOT_42) -> Result<Self> {
         Ok(Self {
             chipset: boot42.chipset()?,
+            implementation: boot42.implementation().cast(),
             revision: boot42.into(),
         })
     }
@@ -504,7 +507,7 @@ impl<'gpu> Gpu<'gpu> {
 
                     vgpu: VgpuManager::new(pdev, spec.chipset, fsp.as_mut()),
 
-                    gsp <- Gsp::new(pdev, bar),
+                    gsp <- Gsp::new(pdev, *spec, bar, &gsp_tlv),
 
                     // Boot last so that GspResources::drop unloads the GSP on any later error.
                     boot_result: gsp.boot(GspBootContext {

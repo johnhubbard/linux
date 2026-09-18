@@ -97,8 +97,8 @@ GSP Firmware Tags
 ``SIGN`` (bytes)
     Cryptographic signature for the GSP firmware.
 
-``BLID`` (string)
-    The build ID, extracted from the ".note.gnu.build-id" section.
+``BLID`` (bytes)
+    The binary build ID from the ``.note.gnu.build-id`` section of the firmware ELF file.
 
 Booter Firmware Tags
 ====================

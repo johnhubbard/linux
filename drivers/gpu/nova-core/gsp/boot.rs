@@ -33,6 +33,8 @@ use crate::{
 
 impl<'gsp> super::Gsp<'gsp> {
     /// Boots the GSP and returns its static configuration and the bundle for [`Self::unload`].
+    ///
+    /// `gsp_tlv` must contain the same firmware metadata that [`Self::new`] used for the logs.
     pub(crate) fn boot(
         self: Pin<&mut Self>,
         mut ctx: super::GspBootContext<'_, 'gsp>,
