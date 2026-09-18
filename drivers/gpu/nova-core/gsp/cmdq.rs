@@ -524,12 +524,10 @@ impl<'cmdq> Cmdq<'cmdq> {
         self.with_inner(|inner| f(&mut inner.lock()))
     }
 
-    /// Logs and consumes every message the GSP has already posted, and returns without waiting for
-    /// more.
+    /// Drains the queue and returns as soon as it is empty.
     ///
-    /// No caller is waiting for a reply while this holds the queue mutex, so every message is
-    /// logged as an event. See "Draining the GSP-to-CPU queue" in
-    /// `Documentation/gpu/nova/core/interrupts.rst`.
+    /// The queue mutex excludes callers waiting for a reply, so any GMC response is unclaimed.
+    /// See "Draining the GSP-to-CPU queue" in `Documentation/gpu/nova/core/interrupts.rst`.
     ///
     /// # Errors
     ///

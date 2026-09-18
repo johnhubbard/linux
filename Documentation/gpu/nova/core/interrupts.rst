@@ -579,24 +579,32 @@ reply or an unsolicited event:
   receive trace at debug level already records every message's arrival with
   its sequence number, function code, and length.
 
-GMC replies match on command ID and sequence number, and GMC events arriving
-during a wait go to the caller's handler; unclaimed replies and unknown command
-IDs are logged at warning level, and other GMC events are dropped.
-
 The RPC sequence number takes no part in the match.
 
-The read pointer advances past every valid element, whether it matched or was
-an event. An element that fails framing or message-header validation, or
+GSP-RM sets the response flag in the command word of a GMC reply. The driver
+matches the command ID and all 64 bits of the sequence number against the
+request. For an unsolicited GMC event, GSP-RM sets bit 63 of the sequence
+number. The log omits that bit so that event numbers start at zero.
+
+While waiting for a GMC reply, the driver passes GMC events to the caller's
+handler and warns about unexpected responses. When draining the queue or
+waiting for an RPC reply, the driver warns about unclaimed GMC responses
+and GMC events whose command IDs have no ``GmcCommandId`` variant. The firmware
+bindings name some of these events, so the log can identify them by name
+even when the driver has no handler.
+
+The read pointer advances past every valid element, including unclaimed
+replies. An element that fails framing or message-header validation, or
 carries an unsupported NVDM type, stays at the queue head and every later
 receive fails with ``EIO`` until the device is reset.
 
 The polling path and the IRQ thread both read the queue under the command-queue
 mutex. Replies and events share one queue and one read pointer, so one lock is
-held across the whole drain. A thread waiting for a reply logs each event that
-arrives before the reply and keeps waiting. One deadline of 5 seconds applies to
-the whole wait, rather than a fresh timeout after each message, and the thread
-holds the mutex for the whole wait, so that no other caller consumes the message
-that it waits for.
+held across the whole drain. A thread waiting for a reply holds the mutex
+so that no other caller can consume the reply.
+
+Events do not extend the deadline. The driver waits up to 5 seconds by
+default and up to 15 seconds for the ``GSP_INIT`` reply.
 
 With one lock, a drain waits for an in-flight command's receive to finish or
 time out. For log and error records that delay does not matter.

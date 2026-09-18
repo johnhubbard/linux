@@ -231,12 +231,19 @@ impl<'a> GmcMessage<'a> {
         // here.
         let (gmc_header, slice_1) = GmcApiHeader::from_bytes_prefix(slice_1).ok_or(EIO)?;
         let payload_size = gmc_header.payload_size();
+        let command = gmc_header.command();
+        let (kind, seq) = if command.is_response() {
+            ("response", gmc_header.sequence())
+        } else {
+            ("event", gmc_header.event_number())
+        };
 
         dev_dbg!(
             dev,
-            "GSP GMC: receive: seq# {}, command={}, length=0x{:x}\n",
-            gmc_header.sequence(),
-            gmc_header.command(),
+            "GSP GMC: {}: seq# {}, command={}, length=0x{:x}\n",
+            kind,
+            seq,
+            command,
             payload_size,
         );
 
@@ -270,23 +277,24 @@ impl<'a> GmcMessage<'a> {
         }
     }
 
-    /// Logs an event, meaning a message that no caller was waiting for.
-    ///
-    /// A reply that nobody claimed (e.g. one that arrived after its request timed out) and an
-    /// unknown command id are logged at warning level. Other events are not logged.
+    /// Warns about unclaimed responses and events without a [`GmcCommandId`] variant.
     pub(super) fn log(&self, dev: &device::Device) {
         let command = self.header.command();
-        let seq = self.header.sequence();
 
-        match command.id() {
-            Ok(id) if command.is_response() => {
-                dev_warn!(dev, "unclaimed GSP GMC reply to {} (seq {})\n", id, seq);
-            }
-            // Nothing to do for the remaining known command ids.
-            Ok(_) => {}
-            Err(_) => {
-                dev_warn!(dev, "unknown GSP GMC command {} (seq {})\n", command, seq);
-            }
+        if command.is_response() {
+            dev_warn!(
+                dev,
+                "GSP GMC: unclaimed response to {} (seq# {})\n",
+                command,
+                self.header.sequence(),
+            );
+        } else if command.id().is_err() {
+            dev_warn!(
+                dev,
+                "GSP GMC: unhandled event {} (seq# {})\n",
+                command,
+                self.header.event_number(),
+            );
         }
     }
 }
@@ -420,7 +428,7 @@ impl CmdqInner<'_> {
                 None if gmc_message.header.command().is_response() => {
                     dev_warn!(
                         dev,
-                        "GSP GMC: unexpected reply ({}, {}) while waiting for ({}, {})\n",
+                        "GSP GMC: unexpected response to {} (seq# {}), expected {} (seq# {})\n",
                         gmc_message.header.command(),
                         gmc_message.header.sequence(),
                         C::COMMAND,
@@ -454,7 +462,11 @@ impl CmdqInner<'_> {
                 .map_err(Error::from)
                 .inspect(|_| {
                     if !sbuffer.is_empty() {
-                        dev_warn!(dev, "GSP GMC reply {} has unprocessed data\n", C::COMMAND);
+                        dev_warn!(
+                            dev,
+                            "GSP GMC: response to {} has unprocessed data\n",
+                            C::COMMAND
+                        );
                     }
                 })
                 .map(|reply| Some(Ok(reply)))

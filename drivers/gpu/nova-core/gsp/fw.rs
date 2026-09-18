@@ -738,6 +738,14 @@ impl fmt::Display for GmcCommandId {
     }
 }
 
+bitfield! {
+    /// GSP-RM sets bit 63 in the sequence number of each unsolicited GMC event.
+    struct GmcEventSequence(u64) {
+        /// Event number, starting at zero.
+        62:0 number;
+    }
+}
+
 /// Header of a GMC (GPU Management Controller) API message.
 ///
 /// In a queue element, it follows the queue element header and precedes the payload of the
@@ -785,9 +793,14 @@ impl GmcApiHeader {
         GmcCommandWord::from(self.inner.command)
     }
 
-    /// Returns the sequence number of the message.
+    /// Returns the full sequence number for matching a response to a request.
     pub(crate) fn sequence(&self) -> u64 {
         self.inner.sequence
+    }
+
+    /// Returns the event number for display, counting from zero.
+    pub(crate) fn event_number(&self) -> u64 {
+        GmcEventSequence::from(self.sequence()).number().into()
     }
 
     /// Returns the size in bytes of the payload following the header.

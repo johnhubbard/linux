@@ -358,8 +358,7 @@ impl CmdqInner<'_> {
 
     /// Receives a message of type `M`, waiting up to [`Cmdq::RECEIVE_TIMEOUT`] from the call.
     ///
-    /// Any other message that arrives first is logged as an event and does not extend the
-    /// deadline.
+    /// Consumes any other messages that arrive first without extending the deadline.
     ///
     /// # Errors
     ///
