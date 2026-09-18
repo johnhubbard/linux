@@ -10,6 +10,7 @@ use r000_00 as bindings;
 use kernel::{
     bitfield,
     dma::Coherent,
+    fmt,
     io::io_write,
     num::casts::{
         FromSafeCast,
@@ -648,7 +649,7 @@ impl QueueElementHeader {
 }
 
 bounded_enum! {
-    /// Commands of the GMC API.
+    /// GPU Management Controller (GMC) command IDs that the driver recognizes.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     #[repr(u32)]
     pub(crate) enum GmcCommandId with TryFrom<Bounded<u32, 24>> {
@@ -664,9 +665,76 @@ bitfield! {
     /// The `command` word of a [`GmcApiHeader`].
     pub(crate) struct GmcCommandWord(u32) {
         /// Command ID.
-        23:0 id ?=> GmcCommandId;
+        23:0 raw_id;
         /// Set by GSP-RM on the response to a request. Not set for requests and events.
         24:24 is_response => bool;
+    }
+}
+
+impl From<GmcCommandId> for GmcCommandWord {
+    fn from(id: GmcCommandId) -> Self {
+        Self::zeroed().with_raw_id(id)
+    }
+}
+
+impl GmcCommandWord {
+    /// Returns the command ID or `EINVAL` if the driver has no [`GmcCommandId`] variant for it.
+    pub(crate) fn id(self) -> Result<GmcCommandId> {
+        self.raw_id().try_into()
+    }
+
+    /// Returns the firmware command name or `"UNKNOWN"` if the ID names no command.
+    ///
+    /// The firmware bindings name more commands than [`GmcCommandId`] covers.
+    fn name(self) -> &'static str {
+        macro_rules! command_name {
+            ($id:expr, $($name:ident),+ $(,)?) => {
+                ::kernel::macros::paste! {
+                    match $id {
+                        $(bindings::[<GMCAPI_COMMANDS_GMCAPI_CMD_ $name>] => stringify!($name),)+
+                        _ => "UNKNOWN",
+                    }
+                }
+            };
+        }
+
+        command_name!(
+            self.raw_id().get(),
+            GSP_INIT,
+            EXEC_GENERIC_BOOTLOADER,
+            EXEC_HS_BINARY,
+            GSP_SUSPEND,
+            GSP_RESUME_DONE,
+            ADD_VGPU_TYPE,
+            QUERY_SUPPORTED_VGPU_TYPES,
+            QUERY_CREATABLE_VGPU_TYPES,
+            ASSIGN_VGPU_TYPE,
+            DEASSIGN_VGPU_TYPE,
+            QUERY_VGPU_PROPERTIES,
+            QUERY_ASSIGNED_VF_VGPU_TYPE,
+            BOOTLOAD_GSP_VGPU_PLUGIN_TASK,
+            SHUTDOWN_GSP_VGPU_PLUGIN_TASK,
+            SHUTDOWN_GSP_VGPU_PLUGIN_TASK_COMPLETE,
+            CLEANUP_GSP_VGPU_PLUGIN_RESOURCES,
+            VGPU_PLUGIN_TRIGGERED_EVENT,
+            VGPU_MGR_SCRUB_GUEST_FB,
+            VGPU_MGR_ALLOC_GSP_CEUTILS,
+            VGPU_MGR_FREE_GSP_CEUTILS,
+            SCHED_CONTROL,
+            MMU_FAULT_QUEUED,
+        )
+    }
+}
+
+impl fmt::Display for GmcCommandWord {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ({:#x})", self.name(), self.raw_id())
+    }
+}
+
+impl fmt::Display for GmcCommandId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        GmcCommandWord::from(*self).fmt(f)
     }
 }
 
@@ -696,7 +764,7 @@ impl GmcApiHeader {
         max_reply_size: u32,
     ) -> impl Init<Self, Error> {
         let init_inner = try_init!(bindings::GMCAPI_HEADER {
-            command: GmcCommandWord::zeroed().with_id(command).into(),
+            command: GmcCommandWord::from(command).into(),
             size: payload_size.try_into().map_err(|_| EOVERFLOW)?,
             sequence,
             __bindgen_anon_1: bindings::GMCAPI_HEADER__bindgen_ty_1 {

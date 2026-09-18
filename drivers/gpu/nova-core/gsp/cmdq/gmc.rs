@@ -164,7 +164,7 @@ where
 
         dev_dbg!(
             dev,
-            "GSP GMC: send: seq# {}, command={:?}, length=0x{:x}\n",
+            "GSP GMC: send: seq# {}, command={}, length=0x{:x}\n",
             seq,
             C::COMMAND,
             payload_size,
@@ -234,7 +234,7 @@ impl<'a> GmcMessage<'a> {
 
         dev_dbg!(
             dev,
-            "GSP GMC: receive: seq# {}, command={:?}, length=0x{:x}\n",
+            "GSP GMC: receive: seq# {}, command={}, length=0x{:x}\n",
             gmc_header.sequence(),
             gmc_header.command(),
             payload_size,
@@ -280,12 +280,12 @@ impl<'a> GmcMessage<'a> {
 
         match command.id() {
             Ok(id) if command.is_response() => {
-                dev_warn!(dev, "unclaimed GSP GMC reply to {:?} (seq {})\n", id, seq);
+                dev_warn!(dev, "unclaimed GSP GMC reply to {} (seq {})\n", id, seq);
             }
             // Nothing to do for the remaining known command ids.
             Ok(_) => {}
             Err(_) => {
-                dev_warn!(dev, "unknown GSP GMC command {:?} (seq {})\n", command, seq);
+                dev_warn!(dev, "unknown GSP GMC command {} (seq {})\n", command, seq);
             }
         }
     }
@@ -420,7 +420,7 @@ impl CmdqInner<'_> {
                 None if gmc_message.header.command().is_response() => {
                     dev_warn!(
                         dev,
-                        "GSP GMC: unexpected reply ({:?}, {}) while waiting for ({:?}, {})\n",
+                        "GSP GMC: unexpected reply ({}, {}) while waiting for ({}, {})\n",
                         gmc_message.header.command(),
                         gmc_message.header.sequence(),
                         C::COMMAND,
@@ -439,7 +439,7 @@ impl CmdqInner<'_> {
             if status != 0 {
                 dev_dbg!(
                     dev,
-                    "GSP GMC: command {:?} failed with status {:#x}\n",
+                    "GSP GMC: command {} failed with status {:#x}\n",
                     C::COMMAND,
                     status
                 );
@@ -454,7 +454,7 @@ impl CmdqInner<'_> {
                 .map_err(Error::from)
                 .inspect(|_| {
                     if !sbuffer.is_empty() {
-                        dev_warn!(dev, "GSP GMC reply {:?} has unprocessed data\n", C::COMMAND);
+                        dev_warn!(dev, "GSP GMC reply {} has unprocessed data\n", C::COMMAND);
                     }
                 })
                 .map(|reply| Some(Ok(reply)))

@@ -148,19 +148,14 @@ impl GspBootContext<'_, '_> {
         let (slice_1, slice_2) = event.payload();
         let mut payload = SBufferIter::new_reader([slice_1, slice_2]);
 
-        let (id, result) = match command.id() {
-            Ok(id @ GmcCommandId::ExecGenericBootloader) => (
-                id,
-                GenericBootloaderParams::read(&mut payload)
-                    .and_then(|params| self.handle_generic_bootloader(&params)),
-            ),
-            Ok(id @ GmcCommandId::ExecHsBinary) => (
-                id,
-                HsBinaryParams::read(&mut payload)
-                    .and_then(|params| self.handle_hs_binary(&params)),
-            ),
+        let result = match command.id() {
+            Ok(GmcCommandId::ExecGenericBootloader) => GenericBootloaderParams::read(&mut payload)
+                .and_then(|params| self.handle_generic_bootloader(&params)),
+            Ok(GmcCommandId::ExecHsBinary) => {
+                HsBinaryParams::read(&mut payload).and_then(|params| self.handle_hs_binary(&params))
+            }
             _ => {
-                dev_err!(dev, "Not a load-and-execute event: {:?}\n", command);
+                dev_err!(dev, "GSP GMC: unexpected event {} during boot\n", command);
                 return Err(EINVAL);
             }
         };
@@ -168,7 +163,7 @@ impl GspBootContext<'_, '_> {
         result
             .and_then(|mbox0| match mbox0 {
                 FLCN_OK => {
-                    dev_dbg!(dev, "Binary of load-and-execute event {:?} succeeded\n", id);
+                    dev_dbg!(dev, "GSP GMC: {}: binary succeeded\n", command);
 
                     resume_gsp_rm(
                         dev,
@@ -179,25 +174,21 @@ impl GspBootContext<'_, '_> {
                     )
                 }
                 FLCN_ERR_BINARY_NOT_STARTED => {
-                    dev_err!(
-                        dev,
-                        "Binary of load-and-execute event {:?} did not start\n",
-                        id
-                    );
+                    dev_err!(dev, "GSP GMC: {}: binary did not start\n", command);
                     Err(EIO)
                 }
                 err => {
                     dev_err!(
                         dev,
-                        "Binary of load-and-execute event {:?} failed with error {:#x}\n",
-                        id,
+                        "GSP GMC: {}: binary returned {:#x} in MAILBOX0\n",
+                        command,
                         err
                     );
                     Err(EIO)
                 }
             })
             .inspect_err(|e| {
-                dev_err!(dev, "Load-and-execute event {:?} failed: {:?}\n", id, e);
+                dev_err!(dev, "GSP GMC: {} failed: {:?}\n", command, e);
             })
     }
 
