@@ -6,6 +6,7 @@ use kernel::{
     debugfs,
     device,
     dma::Coherent,
+    fs::file,
     io::{
         io_project,
         Io, //
@@ -15,7 +16,8 @@ use kernel::{
     sync::barrier::{
         dma_mb,
         Read, //
-    }, //
+    },
+    uaccess::UserSliceWriter, //
 };
 
 use crate::{
@@ -45,9 +47,9 @@ const RM_LOG_BUFFER_NUM_PAGES: usize = 0x10;
 /// then pp points to index into the buffer where the next logging entry will
 /// be written. Therefore, the logging data is valid if:
 ///   1 <= pp < sizeof(buffer)/sizeof(u64)
-pub(super) struct LogBuffer<'a, const NUM_PAGES: usize>(
-    pub(super) Coherent<'a, [[u8; GSP_PAGE_SIZE]; NUM_PAGES]>,
-);
+struct LogBuffer<'a, const NUM_PAGES: usize> {
+    dma_buffer: Coherent<'a, [[u8; GSP_PAGE_SIZE]; NUM_PAGES]>,
+}
 
 /// A log buffer at the default size, [`RM_LOG_BUFFER_NUM_PAGES`] pages.
 ///
@@ -62,23 +64,22 @@ type SmallLogBuffer<'a> = LogBuffer<'a, 1>;
 impl<'a, const NUM_PAGES: usize> LogBuffer<'a, NUM_PAGES> {
     /// Creates a new `LogBuffer` mapped on `dev`.
     fn new(dev: &'a device::Device<device::Bound>) -> Result<Self> {
-        let obj = Self(Coherent::zeroed(dev, GFP_KERNEL)?);
-
-        let start_addr = obj.0.dma_address();
+        let dma_buffer = Coherent::zeroed(dev, GFP_KERNEL)?;
+        let start_addr = dma_buffer.dma_address();
 
         let pte_view = io_project!(
-            obj.0,
+            dma_buffer,
             [build: 0][build: size_of::<u64>()..][build: ..NUM_PAGES * size_of::<u64>()]
         )
         .try_cast::<PteArray<NUM_PAGES>>()?;
         PteArray::init(pte_view, start_addr)?;
 
-        Ok(obj)
+        Ok(Self { dma_buffer })
     }
 
     /// Copies the buffer, or returns an empty vector if the GSP never wrote to it.
     fn snapshot(&self) -> Result<VVec<u8>> {
-        let put = io_project!(self.0, [build: 0][build: ..size_of::<u64>()])
+        let put = io_project!(self.dma_buffer, [build: 0][build: ..size_of::<u64>()])
             .try_cast::<u64>()?
             .read_val();
         if put == 0 {
@@ -92,13 +93,23 @@ impl<'a, const NUM_PAGES: usize> LogBuffer<'a, NUM_PAGES> {
         let mut snapshot = VVec::zeroed(NUM_PAGES * GSP_PAGE_SIZE, GFP_KERNEL)?;
         for (i, page) in snapshot.chunks_exact_mut(GSP_PAGE_SIZE).enumerate() {
             // PANIC: `snapshot` holds `NUM_PAGES` pages, so `i` is below `NUM_PAGES`.
-            io_project!(self.0, [panic: i][build: ..]).copy_to_slice(page);
+            io_project!(self.dma_buffer, [panic: i][build: ..]).copy_to_slice(page);
         }
 
         // The copy reads "put" again, unordered against the data, so keep the value read above.
         snapshot[..size_of::<u64>()].copy_from_slice(&put.to_ne_bytes());
 
         Ok(snapshot)
+    }
+}
+
+impl<const NUM_PAGES: usize> debugfs::BinaryWriter for LogBuffer<'_, NUM_PAGES> {
+    fn write_to_slice(
+        &self,
+        writer: &mut UserSliceWriter,
+        offset: &mut file::Offset,
+    ) -> Result<usize> {
+        self.dma_buffer.write_to_slice(writer, offset)
     }
 }
 
@@ -141,24 +152,27 @@ impl<'a> LogBuffers<'a> {
     pub(super) fn init_arguments(&self, libos: &mut LibosWriter<'_>) -> Result {
         libos.push(LibosMemoryRegionInitArgument::new(
             "LOGINIT",
-            &self.loginit.0,
+            &self.loginit.dma_buffer,
         ))?;
         libos.push(LibosMemoryRegionInitArgument::new(
             "LOGINTR",
-            &self.logintr.0,
+            &self.logintr.dma_buffer,
         ))?;
-        libos.push(LibosMemoryRegionInitArgument::new("LOGRM", &self.logrm.0))?;
+        libos.push(LibosMemoryRegionInitArgument::new(
+            "LOGRM",
+            &self.logrm.dma_buffer,
+        ))?;
         libos.push(LibosMemoryRegionInitArgument::new(
             "LOGMNOC",
-            &self.logmnoc.0,
+            &self.logmnoc.dma_buffer,
         ))?;
         libos.push(LibosMemoryRegionInitArgument::new(
             "LOGROOT",
-            &self.logroot.0,
+            &self.logroot.dma_buffer,
         ))?;
         libos.push(LibosMemoryRegionInitArgument::new(
             "LOGRMON",
-            &self.logrmon.0,
+            &self.logrmon.dma_buffer,
         ))
     }
 
@@ -171,12 +185,12 @@ impl<'a> LogBuffers<'a> {
         data.retained_logs().lock().remove(dev.name());
 
         data.root().scope(self, dev.name(), |logs, dir| {
-            dir.read_binary_file(c"loginit", &logs.loginit.0);
-            dir.read_binary_file(c"logintr", &logs.logintr.0);
-            dir.read_binary_file(c"logrm", &logs.logrm.0);
-            dir.read_binary_file(c"logmnoc", &logs.logmnoc.0);
-            dir.read_binary_file(c"logroot", &logs.logroot.0);
-            dir.read_binary_file(c"logrmon", &logs.logrmon.0);
+            dir.read_binary_file(c"loginit", &logs.loginit);
+            dir.read_binary_file(c"logintr", &logs.logintr);
+            dir.read_binary_file(c"logrm", &logs.logrm);
+            dir.read_binary_file(c"logmnoc", &logs.logmnoc);
+            dir.read_binary_file(c"logroot", &logs.logroot);
+            dir.read_binary_file(c"logrmon", &logs.logrmon);
         })
     }
 
