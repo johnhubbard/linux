@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (c) 2025-2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 
 use kernel::{
+    firmware,
     io::poll::read_poll_timeout,
     prelude::*,
     time::Delta,
@@ -31,17 +32,11 @@ use crate::{
 };
 
 impl<'gsp> super::Gsp<'gsp> {
-    /// Attempt to boot the GSP.
-    ///
-    /// This is a GPU-dependent and complex procedure that involves loading firmware files from
-    /// user-space, patching them with signatures, and building firmware-specific intricate data
-    /// structures that the GSP will use at runtime.
-    ///
-    /// Returns, with the GSP running, the static configuration that GSP-RM reported and the
-    /// unload bundle for [`Self::unload`].
+    /// Boots the GSP and returns its static configuration and the bundle for [`Self::unload`].
     pub(crate) fn boot(
         self: Pin<&mut Self>,
         mut ctx: super::GspBootContext<'_, 'gsp>,
+        gsp_tlv: &firmware::Firmware,
     ) -> Result<super::BootResult<'gsp>> {
         let pdev = ctx.pdev;
         let chipset = ctx.chipset;
@@ -49,7 +44,7 @@ impl<'gsp> super::Gsp<'gsp> {
         let dev = pdev.as_ref();
         let hal = super::hal::gsp_hal(chipset);
 
-        let gsp_fw = KBox::pin_init(GspFirmware::new(dev, chipset), GFP_KERNEL)?;
+        let gsp_fw = KBox::pin_init(GspFirmware::new(dev, chipset, gsp_tlv), GFP_KERNEL)?;
 
         // GSP-RM only needs the ucodes image while it starts up, so the image can be freed when the
         // boot sequence returns.

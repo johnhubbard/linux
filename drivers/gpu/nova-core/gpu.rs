@@ -28,6 +28,7 @@ use crate::{
         Falcon, //
     },
     fb::SysmemFlush,
+    firmware::tlv::request_tlv,
     fsp::Fsp,
     gsp::{
         self,
@@ -483,39 +484,41 @@ impl<'gpu> Gpu<'gpu> {
             // Initialize this early because `gsp_resources` depends on it.
             sysmem_flush: SysmemFlush::register(dev, bar, spec.chipset)?,
 
-            gsp_resources <- try_pin_init!(GspResources {
-                device: pdev,
+            gsp_resources <- {
+                let gsp_tlv = request_tlv(dev, spec.chipset, "gsp")?;
 
-                spec: *spec,
+                try_pin_init!(GspResources {
+                    device: pdev,
 
-                bar,
+                    spec: *spec,
 
-                gsp_falcon: Falcon::new(dev, spec.chipset, bar)?,
-
-                sec2_falcon: Falcon::new(dev, spec.chipset, bar)?,
-
-                fsp: Fsp::try_new(dev, bar, spec.chipset)?,
-
-                timer: Timer::setup(dev, bar, spec.chipset, fsp.as_ref())?,
-
-                vgpu: VgpuManager::new(pdev, spec.chipset, fsp.as_mut()),
-
-                gsp <- Gsp::new(pdev, bar),
-
-                // This member must be initialized last, so the `UnloadBundle` can never be dropped
-                // from outside of the constructed `GspResources`, ensuring that the unload sequence
-                // is properly run in case of failure.
-                boot_result: gsp.boot(GspBootContext {
-                    pdev,
                     bar,
-                    chipset: spec.chipset,
-                    gsp_falcon,
-                    sec2_falcon,
-                    fsp: fsp.as_mut(),
-                    timer,
-                    vgpu,
-                })?,
-            }),
+
+                    gsp_falcon: Falcon::new(dev, spec.chipset, bar)?,
+
+                    sec2_falcon: Falcon::new(dev, spec.chipset, bar)?,
+
+                    fsp: Fsp::try_new(dev, bar, spec.chipset)?,
+
+                    timer: Timer::setup(dev, bar, spec.chipset, fsp.as_ref())?,
+
+                    vgpu: VgpuManager::new(pdev, spec.chipset, fsp.as_mut()),
+
+                    gsp <- Gsp::new(pdev, bar),
+
+                    // Boot last so that GspResources::drop unloads the GSP on any later error.
+                    boot_result: gsp.boot(GspBootContext {
+                        pdev,
+                        bar,
+                        chipset: spec.chipset,
+                        gsp_falcon,
+                        sec2_falcon,
+                        fsp: fsp.as_mut(),
+                        timer,
+                        vgpu,
+                    }, &gsp_tlv)?,
+                })
+            },
 
             _: {
                 irq::gsp::quiesce(tree.get_ref(), &gsp_resources.gsp_falcon);
