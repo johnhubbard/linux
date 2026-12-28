@@ -107,6 +107,21 @@ pub(crate) enum VgpuMode {
     Enabled,
 }
 
+/// Clock boost request state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub(crate) enum ClockBoostState {
+    Disabled = 0x0,
+    Enabled = 0x1,
+}
+
+impl From<ClockBoostState> for u8 {
+    fn from(value: ClockBoostState) -> Self {
+        // CAST: `ClockBoostState` is backed by a `u8`.
+        value as u8
+    }
+}
+
 /// FSP command response payload (`NVDM_PAYLOAD_COMMAND_RESPONSE`).
 #[repr(C, packed)]
 #[derive(Clone, Copy, FromBytes, Immutable, KnownLayout)]
@@ -345,6 +360,28 @@ impl MessageToFsp for FspCapsQueryMessage {
     const NVDM_TYPE: NvdmType = NvdmType::CapsQuery;
 }
 
+/// FSP clock boost command message.
+#[repr(C, packed)]
+#[derive(Clone, Copy, IntoBytes, Immutable)]
+struct FspClockBoostMessage {
+    header: FspMessageHeader,
+    sub_message_id: u8,
+}
+
+impl FspClockBoostMessage {
+    /// Constructs a clock boost message for `subcmd`.
+    fn new(subcmd: ClockBoostState) -> Self {
+        Self {
+            header: FspMessageHeader::new(Self::NVDM_TYPE),
+            sub_message_id: subcmd.into(),
+        }
+    }
+}
+
+impl MessageToFsp for FspClockBoostMessage {
+    const NVDM_TYPE: NvdmType = NvdmType::ClockBoost;
+}
+
 /// Bundled arguments for FMC boot via FSP Chain of Trust.
 pub(crate) struct FmcBootArgs<'a> {
     chipset: Chipset,
@@ -391,6 +428,8 @@ pub(crate) struct Fsp<'a> {
     falcon: Falcon<'a, FspEngine>,
     fmc_fw: GspFmcFirmware<'a>,
     hal: &'static dyn hal::FspHal,
+    /// Whether the running FSP firmware supports clock boost during GSP boot.
+    clock_boost_supported: bool,
 }
 
 impl<'a> Fsp<'a> {
@@ -438,11 +477,19 @@ impl<'a> Fsp<'a> {
             dev_err!(dev, "FSP secure boot completion error: {:?}\n", e);
         })?;
 
-        Ok(Fsp {
+        let mut fsp = Fsp {
             falcon,
             fmc_fw,
             hal,
-        })
+            clock_boost_supported: false,
+        };
+
+        fsp.clock_boost_supported = fsp.query_cap(dev, NvdmType::ClockBoost)?;
+        if fsp.clock_boost_supported {
+            dev_dbg!(dev, "FSP supports clock boost\n");
+        }
+
+        Ok(fsp)
     }
 
     /// Sends a message to FSP and waits for the response.
@@ -529,7 +576,6 @@ impl<'a> Fsp<'a> {
     }
 
     /// Queries whether FSP supports `command` via `NVDM_TYPE_CAPS_QUERY`.
-    #[expect(unused)]
     fn query_cap(&mut self, dev: &device::Device, command: NvdmType) -> Result<bool> {
         if !self.hal.supports_caps_query() {
             return Ok(false);
@@ -547,6 +593,26 @@ impl<'a> Fsp<'a> {
                 Ok(false)
             }
         }
+    }
+
+    /// Returns whether the FSP supports boosting clocks.
+    pub(crate) fn clock_boost_supported(&self) -> bool {
+        self.clock_boost_supported
+    }
+
+    /// Sends a clock boost sub-command to FSP if FSP advertised support for it.
+    pub(crate) fn send_clock_boost(
+        &mut self,
+        dev: &device::Device,
+        subcmd: ClockBoostState,
+    ) -> Result {
+        if !self.clock_boost_supported() {
+            return Ok(());
+        }
+
+        self.send_sync_fsp(dev, &FspClockBoostMessage::new(subcmd))?;
+        dev_dbg!(dev, "FSP clock boost: {:?}\n", subcmd);
+        Ok(())
     }
 
     /// Reads the active vGPU mode from FSP using the PRC protocol.

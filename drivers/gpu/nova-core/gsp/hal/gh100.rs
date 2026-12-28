@@ -18,7 +18,10 @@ use crate::{
     },
     fb::FbSizes,
     firmware::gsp::GspFirmware,
-    fsp::FmcBootArgs,
+    fsp::{
+        ClockBoostState,
+        FmcBootArgs, //
+    },
     gsp::{
         hal::{
             GspHal,
@@ -115,8 +118,9 @@ struct FspUnloadBundle;
 
 impl UnloadBundle for FspUnloadBundle {
     fn run(&self, ctx: &mut GspBootContext<'_, '_>) -> Result {
+        let dev = ctx.dev();
         // GSP falcon does most of the work of resetting, so just wait for it to finish.
-        read_poll_timeout(
+        let halt = read_poll_timeout(
             || {
                 // GSP register reads are not meaningful until the PRIV target mask is released.
                 if !ctx.gsp_falcon.priv_target_mask_released() {
@@ -130,7 +134,15 @@ impl UnloadBundle for FspUnloadBundle {
             Delta::from_secs(5),
         )
         .map(|_| ())
-        .inspect_err(|_| dev_err!(ctx.dev(), "GSP falcon failed to halt\n"))
+        .inspect_err(|_| dev_err!(dev, "GSP falcon failed to halt\n"));
+
+        // Undo the FSP request even if GSP failed to halt, preserving the first error.
+        let disable = ctx
+            .fsp
+            .as_mut()
+            .ok_or(ENODEV)
+            .and_then(|fsp| fsp.send_clock_boost(dev, ClockBoostState::Disabled));
+        halt.and(disable)
     }
 }
 
@@ -172,6 +184,7 @@ impl GspHal for Gh100 {
 
         let fsp = unload_guard.1.fsp.as_mut().ok_or(ENODEV)?;
 
+        fsp.send_clock_boost(dev, ClockBoostState::Enabled)?;
         fsp.boot_fmc(dev, &fb_sizes, &args)?;
 
         // Wait for GSP-FMC to release the GSP lockdown, indicating that `args` is not accessed

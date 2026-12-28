@@ -17,6 +17,7 @@ use kernel::{
 
 use crate::{
     driver::GpuBar,
+    fsp::Fsp,
     gsp::{
         commands::GspStaticInfo,
         nvkv::{
@@ -160,6 +161,14 @@ impl Encodable for KVVec<RegKey> {
 }
 
 bitfield! {
+    /// GPU features advertised to GSP-RM in `GSP_INIT`.
+    struct FeatureFlags(u64) {
+        /// FSP supports clock boost during GSP boot.
+        4:4 clock_boost_supported => bool;
+    }
+}
+
+bitfield! {
     /// SR-IOV virtual function BAR capability flags.
     struct VfFlags(u64) {
         /// VF BAR0 uses 64-bit addressing.
@@ -220,6 +229,7 @@ nvkv_encode! {
         host_arch: Key<HostArch, 0x0070, u32>,
         host_os_type: Key<u32, 0x0071>,
         host_page_size: Key<u32, 0x0078>,
+        feature_flags: Key<FeatureFlags, 0x1002, u64>,
         gpu_phys_addr: Key<u64, 0x1010>,
         gpu_phys_fb_addr: Key<u64, 0x1011>,
         gpu_phys_inst_addr: Key<u64, 0x1012>,
@@ -346,6 +356,11 @@ impl GspInitRequest {
             host_arch: HostArch::host().into(),
             host_os_type: Self::HOST_OS_TYPE_UNIX.into(),
             host_page_size: cv!(page::PAGE_SIZE => u32).into(),
+            feature_flags: FeatureFlags::zeroed()
+                .with_clock_boost_supported(
+                    ctx.fsp.as_deref().is_some_and(Fsp::clock_boost_supported),
+                )
+                .into(),
             gpu_phys_addr: dev
                 .resource_start(GpuBar::Bar0.resource_index(dev)?)?
                 .into(),

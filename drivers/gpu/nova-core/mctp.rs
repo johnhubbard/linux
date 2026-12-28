@@ -33,6 +33,8 @@ bounded_enum! {
         FspResponse = 0x15,
         /// Query FSP support for an NVDM command.
         CapsQuery = 0x16,
+        /// Control clock boost during GSP boot.
+        ClockBoost = 0x20,
         /// RPC message to or from GSP-RM.
         RmRpc = 0x25,
         /// GMC (GPU Management Controller) API message to or from GSP-RM.
