@@ -115,6 +115,16 @@ impl GspFwHeapParams {
     }
 }
 
+bitfield! {
+    /// Flags passed to the GSP bootloader in [`GspFwWprMeta`].
+    struct GspFwWprMetaFlags(u8) {
+        /// Requests Booter to boost clocks while booting GSP-RM.
+        ///
+        /// No-op on FSP architectures.
+        0:0 booter_clock_boost => bool;
+    }
+}
+
 /// Structure passed to the GSP bootloader, containing the framebuffer layout as well as the DMA
 /// addresses of the GSP bootloader and firmware.
 #[repr(transparent)]
@@ -162,6 +172,9 @@ impl GspFwWprMeta {
             frtsSize: ranges.frts.len(),
             gspFwWprEnd: ranges.vga_workspace.start.align_down(Alignment::SZ_128K),
             gspFwHeapVfPartitionCount: ranges.vf_partition_count,
+            flags: GspFwWprMetaFlags::zeroed()
+                .with_booter_clock_boost(true)
+                .into(),
             fbSize: ranges.fb.len(),
             vgaWorkspaceOffset: ranges.vga_workspace.start,
             vgaWorkspaceSize: ranges.vga_workspace.len(),
