@@ -17,6 +17,10 @@ use kernel::{
     },
     num::casts::FromSafeCast,
     prelude::*,
+    ptr::{
+        Alignable,
+        Alignment, //
+    },
     sizes::SZ_1K,
     time::Delta,
 };
@@ -64,18 +68,17 @@ impl FalconEngine for Fsp {
 impl<'a> Falcon<'a, Fsp> {
     /// Writes `data` to FSP external memory at offset `0`.
     ///
-    /// `data` is interpreted as little-endian 32-bit words. Returns `EINVAL`
-    /// if the `data` length is not 4-byte aligned.
-    fn write_emem(&mut self, data: &[u8]) -> Result {
-        if data.len() % 4 != 0 {
-            return Err(EINVAL);
-        }
-
+    /// `data` is interpreted as little-endian 32-bit words. Any trailing bytes
+    /// shorter than a word are zero-padded to a full 32-bit word.
+    fn write_emem(&mut self, data: &[u8]) {
         // Begin a write burst at offset `0`, auto-incrementing on each write.
         self.pfalcon
             .write_reg(regs::NV_PFALCON_FALCON_EMEMC::zeroed().with_aincw(true));
 
-        for chunk in data.chunks_exact(4) {
+        let chunks = data.chunks_exact(4);
+        let remainder = chunks.remainder();
+
+        for chunk in chunks {
             let value = u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
 
             // Write the next 32-bit `value`; hardware advances the offset.
@@ -83,7 +86,14 @@ impl<'a> Falcon<'a, Fsp> {
                 .write_reg(regs::NV_PFALCON_FALCON_EMEMD::zeroed().with_data(value));
         }
 
-        Ok(())
+        if !remainder.is_empty() {
+            let mut word = [0u8; 4];
+            word[..remainder.len()].copy_from_slice(remainder);
+            let value = u32::from_le_bytes(word);
+
+            self.pfalcon
+                .write_reg(regs::NV_PFALCON_FALCON_EMEMD::zeroed().with_data(value));
+        }
     }
 
     /// Reads FSP external memory from offset `0` into `data`.
@@ -132,16 +142,20 @@ impl<'a> Falcon<'a, Fsp> {
 
     /// Writes `packet` to FSP EMEM and updates the queue pointers to notify FSP.
     ///
-    /// Returns `EINVAL` if `packet` is empty or its length is not 4-byte aligned.
+    /// Trailing bytes shorter than a 32-bit word are zero-padded in EMEM.
+    ///
+    /// Returns `EINVAL` if `packet` is empty or too large to address in the queue.
     pub(crate) fn send_msg(&mut self, packet: &[u8]) -> Result {
         if packet.is_empty() {
             return Err(EINVAL);
         }
 
-        self.write_emem(packet)?;
-
+        let padded_len = packet.len().align_up(Alignment::new::<4>()).ok_or(EINVAL)?;
         // Update queue pointers. TAIL points at the last DWORD written.
-        let tail_offset = u32::try_from(packet.len() - 4).map_err(|_| EINVAL)?;
+        let tail_offset = u32::try_from(padded_len - 4).map_err(|_| EINVAL)?;
+
+        self.write_emem(packet);
+
         self.bar.write(
             Array::at(0),
             regs::NV_PFSP_QUEUE_TAIL::zeroed().with_address(tail_offset),
