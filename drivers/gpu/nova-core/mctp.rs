@@ -9,6 +9,7 @@
 
 use kernel::{
     bitfield,
+    num::Bounded,
     pci::Vendor,
     prelude::*, //
 };
@@ -30,10 +31,18 @@ bounded_enum! {
         Cot = 0x14,
         /// FSP command response.
         FspResponse = 0x15,
+        /// Query FSP support for an NVDM command.
+        CapsQuery = 0x16,
         /// RPC message to or from GSP-RM.
         RmRpc = 0x25,
         /// GMC (GPU Management Controller) API message to or from GSP-RM.
         GmcApi = 0x26,
+    }
+}
+
+impl From<NvdmType> for u8 {
+    fn from(value: NvdmType) -> Self {
+        Bounded::from(value).cast::<u8>().get()
     }
 }
 

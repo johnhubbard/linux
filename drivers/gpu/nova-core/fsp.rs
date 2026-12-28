@@ -323,6 +323,28 @@ impl MessageToFsp for FspPrcMessage {
     const NVDM_TYPE: NvdmType = NvdmType::Prc;
 }
 
+/// FSP capability query message.
+#[repr(C, packed)]
+#[derive(Clone, Copy, IntoBytes, Immutable)]
+struct FspCapsQueryMessage {
+    header: FspMessageHeader,
+    command: u8,
+}
+
+impl FspCapsQueryMessage {
+    /// Constructs a capability query message for `command`.
+    fn new(command: NvdmType) -> Self {
+        Self {
+            header: FspMessageHeader::new(Self::NVDM_TYPE),
+            command: command.into(),
+        }
+    }
+}
+
+impl MessageToFsp for FspCapsQueryMessage {
+    const NVDM_TYPE: NvdmType = NvdmType::CapsQuery;
+}
+
 /// Bundled arguments for FMC boot via FSP Chain of Trust.
 pub(crate) struct FmcBootArgs<'a> {
     chipset: Chipset,
@@ -504,6 +526,27 @@ impl<'a> Fsp<'a> {
             );
             EIO
         })
+    }
+
+    /// Queries whether FSP supports `command` via `NVDM_TYPE_CAPS_QUERY`.
+    #[expect(unused)]
+    fn query_cap(&mut self, dev: &device::Device, command: NvdmType) -> Result<bool> {
+        if !self.hal.supports_caps_query() {
+            return Ok(false);
+        }
+
+        match self.send_sync_fsp_status(dev, &FspCapsQueryMessage::new(command))? {
+            Ok(_) => Ok(true),
+            Err(status) => {
+                dev_dbg!(
+                    dev,
+                    "FSP capability query for {:?} rejected: {:#x}\n",
+                    command,
+                    status
+                );
+                Ok(false)
+            }
+        }
     }
 
     /// Reads the active vGPU mode from FSP using the PRC protocol.

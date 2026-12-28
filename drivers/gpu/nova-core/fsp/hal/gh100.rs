@@ -35,6 +35,10 @@ impl FspHal for Gh100 {
         u64::SZ_2M
     }
 
+    fn supports_caps_query(&self) -> bool {
+        false
+    }
+
     fn is_bug_3957833_affected(&self, bar: Bar0<'_>) -> bool {
         bar.read(NV_GFW_FSP_UCODE_VERSION).is_bug_3957833_affected()
     }

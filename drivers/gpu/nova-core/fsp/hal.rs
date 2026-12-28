@@ -24,6 +24,13 @@ pub(super) trait FspHal: Sync {
     /// Returns the size reserved at the end of the framebuffer, in bytes.
     fn fb_end_reserved_size(&self) -> u64;
 
+    /// Returns whether FSP supports the `NVDM_TYPE_CAPS_QUERY` command.
+    ///
+    /// All chips post-Hopper support this.
+    fn supports_caps_query(&self) -> bool {
+        true
+    }
+
     /// Return if the bug 3957833 is affected
     fn is_bug_3957833_affected(&self, _bar: Bar0<'_>) -> bool {
         false
