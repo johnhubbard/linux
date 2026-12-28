@@ -424,8 +424,14 @@ impl<'a> Fsp<'a> {
     }
 
     /// Sends a message to FSP and waits for the response.
-    /// Returns the full response buffer on success.
-    fn send_sync_fsp<M>(&mut self, dev: &device::Device, msg: &M) -> Result<KVec<u8>>
+    ///
+    /// The inner `Result` provides the full response buffer, or the FSP error code.
+    /// The outer `Result` reports transport errors and malformed responses.
+    fn send_sync_fsp_status<M>(
+        &mut self,
+        dev: &device::Device,
+        msg: &M,
+    ) -> Result<Result<KVec<u8>, u32>>
     where
         M: MessageToFsp,
     {
@@ -475,16 +481,29 @@ impl<'a> Fsp<'a> {
         }
 
         if error_code != 0 {
+            return Ok(Err(error_code));
+        }
+
+        Ok(Ok(response_buf))
+    }
+
+    /// Sends a message to FSP and waits for the response.
+    ///
+    /// Returns the full response buffer on success. Transport errors are logged and folded into
+    /// `EIO`.
+    fn send_sync_fsp<M>(&mut self, dev: &device::Device, msg: &M) -> Result<KVec<u8>>
+    where
+        M: MessageToFsp,
+    {
+        self.send_sync_fsp_status(dev, msg)?.map_err(|error_code| {
             dev_err!(
                 dev,
                 "NVDM command {:?} failed with error {:#x}\n",
                 M::NVDM_TYPE,
                 error_code
             );
-            return Err(EIO);
-        }
-
-        Ok(response_buf)
+            EIO
+        })
     }
 
     /// Reads the active vGPU mode from FSP using the PRC protocol.
